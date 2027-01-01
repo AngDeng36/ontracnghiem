@@ -2945,92 +2945,30 @@
     }
 
     // =========================================================
-    // AI CHẤM BÀI VIẾT LẠI CÂU TIẾNG ANH (GEMINI API)
+    // AI CHẤM BÀI VIẾT LẠI CÂU TIẾNG ANH (QUA SERVER PROXY BẢO MẬT)
     // =========================================================
 
-    const GEMINI_API_KEY = "AIzaSyCu8_mjkaFzXdGZRRWCo2eksT3Nv3MTXE0";
-    const GEMINI_MODELS = [
-      { name: "gemini-3-flash-preview", thinkingBudget: 0 },
-      { name: "gemini-3.1-flash-lite", thinkingBudget: null },
-      { name: "gemini-flash-lite-latest", thinkingBudget: null }
-    ];
-
-    function composeStudentSentence(starter, rawInput) {
-      const cleaned = rawInput.trim().replace(/\s+/g, " ");
-      if (!cleaned) return "";
-      if (!starter || starter === "→") return cleaned;
-      const normStarter = starter.trim().toLowerCase();
-      if (cleaned.toLowerCase().startsWith(normStarter)) {
-        return cleaned;
-      }
-      return `${starter.trim()} ${cleaned}`;
-    }
+    const AI_CHECK_ENDPOINT = "https://ontracnghiem3.netlify.app/.netlify/functions/check-ai";
 
     async function gradeEnglishRewriteWithAI(item, userRawInput) {
-      const studentSentence = composeStudentSentence(item.starter, userRawInput);
-      const prompt = [
-        "Bạn là giáo viên Tiếng Anh lớp 11 chấm bài viết lại câu chính xác.",
-        `Đề bài: "${item.prompt}"`,
-        item.starter && item.starter !== "→" ? `Từ gợi ý đầu câu: "${item.starter}"` : "Không có từ mở đầu cố định.",
-        `Đáp án tham khảo: "${item.answer}"`,
-        `Câu hoàn chỉnh học sinh viết: "${studentSentence}"`,
-        "",
-        "Yêu cầu chấm điểm:",
-        '- "status": chọn đúng 1 trong 3 giá trị:',
-        '  + "correct": Đúng ngữ pháp, đúng nghĩa và đúng yêu cầu đề (chấp nhận mọi cách diễn đạt tương đương chuẩn tiếng Anh; bỏ qua lỗi rất nhỏ như quên dấu chấm cuối câu).',
-        '  + "minor": Đúng cấu trúc ngữ pháp chính và đúng hướng làm, nhưng có lỗi nhỏ (sai chính tả nhẹ, thiếu s/es số nhiều, nhầm giới từ/mạo từ nhỏ, sai viết hoa, chia nhầm nhẹ một từ).',
-        '  + "wrong": Sai cấu trúc ngữ pháp chính, sai thì, sai yêu cầu đề, thiếu ý chính hoặc câu không có nghĩa.',
-        '- "explanation": Giải thích tiếng Việt NGẮN GỌN, CHÍNH XÁC (1-2 câu, tối đa 40 từ): nếu đúng thì xác nhận gọn; nếu sai/lỗi nhỏ thì chỉ thẳng chỗ sai (từ hoặc cấu trúc nào) và giải thích đúng trọng tâm ngữ pháp để học sinh tự sửa. KHÔNG viết lại nguyên cả câu đáp án hoàn chỉnh.'
-      ].join("\n");
-
-      let lastErr = "Không thể kết nối tới AI.";
-      for (const modelCfg of GEMINI_MODELS) {
-        const generationConfig = {
-          temperature: 0.1,
-          maxOutputTokens: 320,
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: "OBJECT",
-            properties: {
-              status: { type: "STRING", enum: ["correct", "minor", "wrong"] },
-              explanation: { type: "STRING" }
-            },
-            required: ["status", "explanation"]
-          }
-        };
-        if (modelCfg.thinkingBudget !== null) {
-          generationConfig.thinkingConfig = { thinkingBudget: modelCfg.thinkingBudget };
-        }
-        const payload = {
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig
-        };
-        try {
-          const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${modelCfg.name}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payload)
-            }
-          );
-          const data = await res.json();
-          if (!res.ok) {
-            lastErr = data?.error?.message || `Lỗi API (${res.status})`;
-            if (res.status === 404 || res.status === 429 || res.status >= 500) continue;
-            throw new Error(lastErr);
-          }
-          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (!rawText) continue;
-          const parsed = JSON.parse(rawText.replace(/^```json\s*|\s*```$/g, "").trim());
-          if (parsed && ["correct", "minor", "wrong"].includes(parsed.status)) {
-            return parsed;
-          }
-        } catch (err) {
-          lastErr = err?.message || lastErr;
-        }
+      const res = await fetch(AI_CHECK_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: item.prompt,
+          starter: item.starter || "",
+          answer: item.answer,
+          studentInput: userRawInput
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `Lỗi máy chủ (${res.status})`);
       }
-      throw new Error(lastErr);
+      if (data && ["correct", "minor", "wrong"].includes(data.status)) {
+        return data;
+      }
+      throw new Error("Phản hồi AI không hợp lệ.");
     }
 
     function buildAnhWritingCard(item) {
