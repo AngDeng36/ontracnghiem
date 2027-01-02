@@ -916,6 +916,31 @@
       pointer-events: auto;
     }
 
+    .shuffle-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%) translateY(10px);
+      z-index: 120;
+      background-color: rgba(15, 23, 42, 0.92);
+      color: #ffffff;
+      font-family: var(--ui-font);
+      font-size: 14px;
+      font-weight: 600;
+      padding: 8px 16px;
+      border-radius: 999px;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25);
+      opacity: 0;
+      pointer-events: none;
+      white-space: nowrap;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    .shuffle-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
     /* ===== BUILT-IN OFFLINE MATH RENDERING ===== */
     .math {
       font-family: var(--math-font);
@@ -1455,6 +1480,7 @@
     </main>
 
     <button type="button" class="btn-top-float" id="btn-top-float" title="Lên đầu trang" aria-label="Lên đầu trang">↑</button>
+    <div class="shuffle-toast" id="shuffle-toast" role="status" aria-live="polite"></div>
   </div>
 
   <script>
@@ -3328,10 +3354,75 @@
 
     document.getElementById("btn-back-home").addEventListener("click", showHome);
 
+    let toastTimer = null;
+    function showShuffleToast(msg) {
+      const toast = document.getElementById("shuffle-toast");
+      if (!toast) return;
+      toast.textContent = msg;
+      toast.classList.add("show");
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove("show");
+      }, 1500);
+    }
+
+    function preserveScrollOnReset(subjectKey) {
+      const viewEl = document.getElementById(subjectConfig[subjectKey].viewId);
+      const stickyBar = document.querySelector(".sticky-bar");
+      const barBottom = stickyBar ? stickyBar.getBoundingClientRect().bottom : 0;
+      const savedY = window.scrollY;
+
+      // Ghi nhớ câu hỏi đang nhìn thấy trên màn hình để giữ nguyên vị trí sau khi đảo
+      let anchorIdx = -1;
+      let anchorTop = 0;
+      if (viewEl && savedY > 10) {
+        const oldCards = viewEl.querySelectorAll(".question-card");
+        for (let i = 0; i < oldCards.length; i++) {
+          const rect = oldCards[i].getBoundingClientRect();
+          if (rect.bottom > barBottom + 8) {
+            anchorIdx = i;
+            anchorTop = rect.top;
+            break;
+          }
+        }
+      }
+
+      // Khóa tạm chiều cao để trình duyệt không ép cuộn về đầu trang khi thay DOM
+      const prevMinHeight = viewEl ? viewEl.style.minHeight : "";
+      if (viewEl) {
+        viewEl.style.minHeight = `${viewEl.offsetHeight}px`;
+      }
+
+      initMap[subjectKey]();
+
+      let targetY = savedY;
+      if (viewEl && anchorIdx >= 0) {
+        const newCards = viewEl.querySelectorAll(".question-card");
+        const anchorCard = newCards[anchorIdx];
+        if (anchorCard) {
+          targetY = Math.max(0, Math.round(window.scrollY + anchorCard.getBoundingClientRect().top - anchorTop));
+        }
+      }
+
+      const restoreScroll = () => {
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        const finalY = Math.min(targetY, maxScroll);
+        window.scrollTo({ top: finalY, left: 0, behavior: "instant" });
+      };
+
+      restoreScroll();
+      if (viewEl) {
+        viewEl.style.minHeight = prevMinHeight;
+      }
+      // Xác nhận lại sau khi bỏ minHeight / render xong 1 khung hình
+      restoreScroll();
+      requestAnimationFrame(restoreScroll);
+    }
+
     document.getElementById("btn-reset").addEventListener("click", () => {
       if (!activeSubject) return;
-      initMap[activeSubject]();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      preserveScrollOnReset(activeSubject);
+      showShuffleToast("✓ Đã làm lại & đảo đáp án");
     });
 
     const btnTopFloat = document.getElementById("btn-top-float");
